@@ -43,11 +43,9 @@ const fs        = require('fs');
 // o 8080 como valor por defecto local
 const PORT = process.env.PORT || 8080;
 
-// ──────────────────────────────────────────────────────────
+// ──────────────────────────────────────────────────
 //  ESTADO DEL SERVIDOR
-//  Cuando un usuario nuevo se conecta, recibe una copia
-//  completa de este estado para sincronizarse.
-// ──────────────────────────────────────────────────────────
+//  
 const serverState = {
   bpm:    90,
   tracks: [],  // { id, name, color, volume, pan }
@@ -75,7 +73,7 @@ const CLIENT_COLORS = [
 //  compartir una URL y todos entran con el mismo cliente.
 // ──────────────────────────────────────────────────────────
 // Mapa de extensiones a tipos MIME
-// Necesario para que el navegador interprete cada archivo correctamente
+// -esto lo ocupo para que el navegador interprete cada archivo correctamente
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css':  'text/css',
@@ -110,7 +108,6 @@ const httpServer = http.createServer((req, res) => {
 //
 //  Lo montamos sobre el mismo servidor HTTP para que ambos
 //  corran en el mismo puerto. El cliente se conecta con:
-//    ws://tu-servidor:8080   (local)
 //    wss://tu-app.railway.app  (producción con TLS)
 // ──────────────────────────────────────────────────────────
 const wss = new WebSocket.Server({
@@ -360,7 +357,7 @@ httpServer.listen(PORT, () => {
 ║   Servidor corriendo en puerto ${PORT}       ║
 ╠══════════════════════════════════════════════╣
 ║   Local:      http://localhost:${PORT}       ║
-║   WebSocket:  wss://tejidos-sonoros.up.railway.app         ║
+║   WebSocket:  ws://localhost:${PORT}         ║
 ╚══════════════════════════════════════════════╝
   `);
 });

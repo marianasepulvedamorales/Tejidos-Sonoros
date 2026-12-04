@@ -48,6 +48,24 @@ let scheduledPart    = null;
 let animFrameId      = null;
 
 // ══════════════════════════════════════════════════════════
+//  PILA DE DESHACER (UNDO)
+// ══════════════════════════════════════════════════════════
+const undoStack = [];
+const MAX_UNDO  = 20;
+
+function pushUndo(label, applyFn, undoType = null) {
+  undoStack.push({ label, apply: applyFn, _undoType: undoType });
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+}
+
+function undo() {
+  const action = undoStack.pop();
+  if (!action) { notify('nada que deshacer', '#888'); return; }
+  action.apply();
+  notify(`↩ ${action.label}`, '#7c6af7');
+}
+
+// ══════════════════════════════════════════════════════════
 //  WEBSOCKET — CONEXIÓN
 // ══════════════════════════════════════════════════════════
 
@@ -142,9 +160,11 @@ async function handleServerMessage(msg) {
 
       // Reconstruir pistas
       appState.tracks = msg.state.tracks;
-      // Crear nodos de Tone.js para cada pista existente
+      // Crear nodos de Tone.js para cada pista existente y aplicar
+      // sus valores guardados (volumen, efectos, mute, etc.)
       for (const t of appState.tracks) {
         await initTrackAudio(t);
+        applyTrackAudio(t);
       }
 
       // Reconstruir clips (y decodificar buffers de audio)
@@ -186,6 +206,7 @@ async function handleServerMessage(msg) {
     case 'ADD_TRACK': {
       appState.tracks.push(msg.track);
       await initTrackAudio(msg.track);
+      applyTrackAudio(msg.track);
       renderAll();
       if (msg.from !== myInfo?.id) {
         const creator = remoteUsers.get(msg.from);
@@ -270,6 +291,16 @@ async function handleServerMessage(msg) {
         left.durationBeats = msg.leftDuration;
         const el = document.querySelector(`[data-clip-id="${left.id}"]`);
         if (el) el.style.width = Math.max(20, left.durationBeats * appState.pixelsPerBeat) + 'px';
+      }
+      // Si fue nuestra acción, registrar undo (eliminar pieza derecha + restaurar duración izquierda)
+      if (msg.from === myInfo?.id) {
+        const leftId      = msg.leftClipId;
+        const rightId     = msg.rightClip.id;
+        const origDurBeats = msg.leftDuration + msg.rightClip.durationBeats;
+        pushUndo('dividir clip', () => {
+          sendWS({ type: 'REMOVE_CLIP',   clipId: rightId });
+          sendWS({ type: 'RESIZE_CLIP',   clipId: leftId, durationBeats: origDurBeats });
+        });
       }
       const right = msg.rightClip;
       // Reusar el buffer ya decodificado si está disponible (evita re-decodificar)
@@ -360,9 +391,12 @@ async function initTrackAudio(track) {
   if (track._channel) return;
   track._channel = new Tone.Channel({ volume: 0, pan: 0 }).toDestination();
 
-  // Cadena de efectos: synth → distorsión → delay → reverb → canal
-  // wet: 0 significa que cada efecto arranca apagado
+  // Tone.Reverb necesita generar su IR de forma asíncrona.
+  // Esperamos a que esté lista antes de continuar para garantizar
+  // que el reverb funcione de inmediato en pistas recién creadas.
   track._reverb = new Tone.Reverb({ decay: 2.5, wet: 0 }).connect(track._channel);
+  await track._reverb.ready;
+
   track._delay  = new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.3, wet: 0 }).connect(track._reverb);
   track._dist   = new Tone.Distortion({ distortion: 0.6, wet: 0 }).connect(track._delay);
 
@@ -439,16 +473,40 @@ function addTrackLocal(name = null) {
     createdBy: myInfo?.id,
   };
   sendWS({ type: 'ADD_TRACK', track });
+  pushUndo(`añadir pista "${track.name}"`, () => {
+    sendWS({ type: 'REMOVE_TRACK', trackId: id });
+  });
   return track;
 }
 
 function removeTrackLocal(id) {
+  const track = appState.tracks.find(t => t.id === id);
+  const clips = appState.clips.filter(c => c.trackId === id);
+  if (track) {
+    // Copiar sin los nodos de audio (_channel, _synth, etc.)
+    const { _channel, _synth, _reverb, _delay, _dist, ...trackData } = track;
+    const clipsData = clips.map(c => ({ ...c }));
+    pushUndo(`eliminar pista "${trackData.name}"`, () => {
+      sendWS({ type: 'ADD_TRACK', track: trackData });
+      clipsData.forEach((c, i) => {
+        setTimeout(() => sendWS({ type: 'ADD_CLIP', clip: c }), (i + 1) * 150);
+      });
+    });
+  }
   sendWS({ type: 'REMOVE_TRACK', trackId: id });
 }
 
 function updateTrackLocal(id, updates) {
   const t = appState.tracks.find(t => t.id === id);
   if (t) {
+    // Solo registrar undo para cambios discretos (mute/solo), no para sliders
+    if ('muted' in updates || 'soloed' in updates) {
+      const oldValues = {};
+      for (const k of Object.keys(updates)) oldValues[k] = t[k];
+      pushUndo('cambiar mute/solo', () => {
+        sendWS({ type: 'UPDATE_TRACK', trackId: id, updates: oldValues });
+      });
+    }
     Object.assign(t, updates);
     applyTrackAudio(t);
     if ('muted' in updates || 'soloed' in updates) renderTrackPanel();
@@ -462,9 +520,19 @@ function addClipLocal(trackId, startBeat, durationBeats, audioData = null, name 
   const clip = { id, trackId, startBeat, durationBeats, name, type, audioData,
                  createdBy: myInfo?.id };
   sendWS({ type: 'ADD_CLIP', clip });
+  pushUndo(`añadir clip "${name}"`, () => {
+    sendWS({ type: 'REMOVE_CLIP', clipId: id });
+  });
 }
 
 function removeClipLocal(id) {
+  const clip = appState.clips.find(c => c.id === id);
+  if (clip) {
+    const clipCopy = { ...clip };
+    pushUndo(`eliminar clip "${clipCopy.name}"`, () => {
+      sendWS({ type: 'ADD_CLIP', clip: clipCopy });
+    });
+  }
   sendWS({ type: 'REMOVE_CLIP', clipId: id });
 }
 
@@ -602,10 +670,16 @@ function toggleLoop() {
 }
 
 function setBPM(val) {
-  appState.bpm = parseInt(val);
+  const prevBpm = appState.bpm;
+  appState.bpm  = parseInt(val);
   document.getElementById('bpmVal').textContent = val;
   if (audioInitialized) Tone.Transport.bpm.value = appState.bpm;
   sendWS({ type: 'SET_BPM', bpm: appState.bpm });
+  // Fusionar cambios rápidos del slider: solo crear entrada si la última no es también BPM
+  const last = undoStack[undoStack.length - 1];
+  if (!last || last._undoType !== 'bpm') {
+    pushUndo(`BPM ${prevBpm}→${val}`, () => setBPM(prevBpm), 'bpm');
+  }
 }
 
 function scheduleAllClips() {
@@ -953,10 +1027,22 @@ function makeDraggable(el, clip) {
       if (isDragging) {
         clip.startBeat = snapToGrid(clip.startBeat);
         el.style.left  = (clip.startBeat * appState.pixelsPerBeat) + 'px';
+        if (clip.startBeat !== origStart) {
+          const capturedStart = origStart;
+          pushUndo(`mover "${clip.name}"`, () => {
+            sendWS({ type: 'MOVE_CLIP', clipId: clip.id, startBeat: capturedStart });
+          });
+        }
         sendWS({ type: 'MOVE_CLIP', clipId: clip.id, startBeat: clip.startBeat });
       } else if (isResizing) {
         clip.durationBeats = snapToGrid(clip.durationBeats);
         el.style.width = Math.max(20, clip.durationBeats * appState.pixelsPerBeat) + 'px';
+        if (clip.durationBeats !== origDur) {
+          const capturedDur = origDur;
+          pushUndo(`redimensionar "${clip.name}"`, () => {
+            sendWS({ type: 'RESIZE_CLIP', clipId: clip.id, durationBeats: capturedDur });
+          });
+        }
         sendWS({ type: 'RESIZE_CLIP', clipId: clip.id, durationBeats: clip.durationBeats });
       } else if (isTrimming) {
         clip.audioOffset   = snapToGrid(clip.audioOffset);
@@ -965,6 +1051,13 @@ function makeDraggable(el, clip) {
         el.style.left  = (clip.startBeat * appState.pixelsPerBeat) + 'px';
         el.style.width = Math.max(20, clip.durationBeats * appState.pixelsPerBeat) + 'px';
         el.classList.toggle('trimmed', clip.audioOffset > 0);
+        if (clip.startBeat !== origStart) {
+          const cs = origStart, cd = origDur, co = origOffset;
+          pushUndo(`recortar "${clip.name}"`, () => {
+            sendWS({ type: 'TRIM_CLIP', clipId: clip.id,
+                     startBeat: cs, durationBeats: cd, audioOffset: co });
+          });
+        }
         sendWS({ type: 'TRIM_CLIP', clipId: clip.id,
                  startBeat: clip.startBeat, durationBeats: clip.durationBeats,
                  audioOffset: clip.audioOffset });
@@ -1318,6 +1411,7 @@ document.addEventListener('keydown', async (e) => {
   if (e.target.tagName === 'INPUT') return;
   if (e.code === 'Space') { e.preventDefault(); await togglePlay(); }
   if (e.code === 'Escape') { await stopTransport(); }
+  if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo(); }
 });
 
 // Clic en la regla → seek

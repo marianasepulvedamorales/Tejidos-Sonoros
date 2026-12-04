@@ -387,15 +387,14 @@ async function ensureAudio() {
   Los nodos se guardan en la pista con prefijo _ para distinguirlos
   de los datos serializables.
 */
-async function initTrackAudio(track) {
+function initTrackAudio(track) {
   if (track._channel) return;
   track._channel = new Tone.Channel({ volume: 0, pan: 0 }).toDestination();
 
-  // Tone.Reverb necesita generar su IR de forma asíncrona.
-  // Esperamos a que esté lista antes de continuar para garantizar
-  // que el reverb funcione de inmediato en pistas recién creadas.
-  track._reverb = new Tone.Reverb({ decay: 2.5, wet: 0 }).connect(track._channel);
-  await track._reverb.ready;
+  // Freeverb es un reverb algorítmico (sin IR): síncrono y sin bugs de inicialización.
+  // Tone.Reverb usa ConvolverNode con un IR generado offline que en algunos entornos
+  // queda vacío, haciendo que wet>0 silencie el audio.
+  track._reverb = new Tone.Freeverb({ roomSize: 0.7, dampening: 3000, wet: 0 }).connect(track._channel);
 
   track._delay  = new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.3, wet: 0 }).connect(track._reverb);
   track._dist   = new Tone.Distortion({ distortion: 0.6, wet: 0 }).connect(track._delay);
@@ -1316,8 +1315,7 @@ async function exportAudio() {
         if (t.muted) continue;
         const vol = t.volume === 0 ? -Infinity : (t.volume / 100) * 66 - 60;
         const ch  = new Tone.Channel({ volume: vol, pan: (t.pan - 50) / 50 }).toDestination();
-        const rev = new Tone.Reverb({ decay: 2.5, wet: (t.reverb || 0) / 100 });
-        await rev.ready;
+        const rev = new Tone.Freeverb({ roomSize: 0.7, dampening: 3000, wet: (t.reverb || 0) / 100 });
         rev.connect(ch);
         const dly = new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.3, wet: (t.delay || 0) / 100 }).connect(rev);
         const dst = new Tone.Distortion({ distortion: 0.6, wet: (t.dist  || 0) / 100 }).connect(dly);

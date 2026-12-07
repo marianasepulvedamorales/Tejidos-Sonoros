@@ -1094,8 +1094,7 @@ function updateParticipants() {
 
   // Los demás
   for (const [, user] of remoteUsers) {
-    if (client.id === myInfo?.id) continue;
-    list.appendChild(makeAvatar(client, false));
+    list.appendChild(makeAvatar(user, false));
   }
 }
 

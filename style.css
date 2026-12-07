@@ -51,7 +51,7 @@
         gris    = desconectado
         amarillo = conectando
         verde   = conectado
-      Es el primer indicador visual que el usuario debe ver.
+    
     */
     .conn-badge {
       display: flex;
@@ -357,7 +357,7 @@
     /*
       Cuando alguien se une, sube audio o elimina algo, aparece
       una notificación breve en la esquina inferior derecha.
-      Son mensajes efímeros: desaparecen solos después de 3 segundos.
+      Los mensajes desaparecen solos después de 3 segundos.
     */
     #notifications {
       position: fixed;

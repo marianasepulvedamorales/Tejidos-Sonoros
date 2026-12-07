@@ -1,37 +1,8 @@
 /**
  * ============================================================
- * SERVIDOR DEL SECUENCIADOR POLIFÓNICO COLECTIVO
+ * SERVIDOR DE TEJIDOS SONOROS
  * ============================================================
- *
- * Tecnología: Node.js + ws (WebSocket)
- *
- * Por qué WebSockets y no HTTP normal:
- *   HTTP es petición-respuesta: el cliente pregunta, el servidor
- *   responde y la conexión se cierra. Para un secuenciador colectivo
- *   necesitamos que el servidor EMPUJE cambios a todos los clientes
- *   en tiempo real, sin que cada uno tenga que preguntar.
- *   WebSocket mantiene la conexión abierta en ambos sentidos.
- *
- * Por qué no usar un servicio de terceros (Firebase, etc.):
- *   Porque los buffers de audio pueden pesar megabytes.
- *   Necesitamos control sobre el tamaño máximo de mensajes
- *   y la lógica de distribución.
- *
- * ARQUITECTURA:
- *   - Un estado central (serverState) con pistas y clips
- *   - Cuando un cliente envía un cambio, el servidor lo valida,
- *     actualiza el estado y lo reenvía a TODOS los demás clientes
- *   - Los buffers de audio se transmiten como base64 (binario → texto)
- *     porque JSON no puede contener datos binarios directamente
- *
- * INSTALAR Y CORRER:
- *    
- *   node server.js
- *
- * HOSPEDAR GRATIS:
- *   - Railway.app: conecta tu repo de GitHub, detecta Node.js automáticamente
- 
- * ============================================================
+
  */
 
 const WebSocket = require('ws');
@@ -353,7 +324,7 @@ function broadcast(data, exclude) {
 httpServer.listen(PORT, () => {
   console.log(`
 ╔══════════════════════════════════════════════╗
-║   Secuenciador Polifónico Colectivo          ║
+║             Tejidos Sonoros                  ║
 ║   Servidor corriendo en puerto ${PORT}       ║
 ╠══════════════════════════════════════════════╣
 ║   Local:      http://localhost:${PORT}       ║
